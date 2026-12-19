@@ -111,11 +111,10 @@ function getDashboardData(forceRefresh) {
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheetDec = ss.getSheetByName("Decanting");
-  var sheetRec = ss.getSheetByName("Récep Décanting");
-  var sheetRej = ss.getSheetByName("Rejet");
+  var sheetRec = ss.getSheetByName("Synthèse_Recep");
+  var sheetRej = ss.getSheetByName("Synthèse_Rejet");
 
   var buckets = {};       // Clé: "Entrepôt|Semaine|Mois|Jour"
-  var recepSets = {};     // Clé: "Entrepôt|Semaine|Mois|Jour" -> Set de PARCEL uniques
   var itemsMap = {};      // Clé: "Entrepôt|Semaine|Mois|Item" -> nb colis
   var setEntrepots = new Set();
   var setSemaines = new Set();
@@ -140,31 +139,26 @@ function getDashboardData(forceRefresh) {
     return buckets[k];
   }
 
-  // 1. RÉCEP DÉCANTING : Count unique Col B (index 1) par entrepôt Col R (17), Semaine Col V (21), Mois & Jour Col K (10)
+  // 1. RÉCEP DÉCANTING (via Synthèse_Recep) : Col A (0)=Entrepôt, Col B (1)=Semaine, Col C (2)=Date, Col D (3)=Nb_Colis
   if (sheetRec && sheetRec.getLastRow() > 1) {
     var lastRec = sheetRec.getLastRow();
-    var dataRec = sheetRec.getRange(2, 1, lastRec - 1, 22).getValues();
+    var dataRec = sheetRec.getRange(2, 1, lastRec - 1, 4).getValues();
     for (var i = 0; i < dataRec.length; i++) {
-      var parcel = String(dataRec[i][1] || "").trim();
-      var entrepotRec = normaliserNomEntrepot(dataRec[i][17]);
-      if (!parcel || !entrepotRec) continue;
+      var entrepotRec = normaliserNomEntrepot(dataRec[i][0]);
+      var nbColis = Number(dataRec[i][3]) || 0;
+      if (!entrepotRec || nbColis <= 0) continue;
 
-      var semRec = nettoyerSemaine(dataRec[i][21]);
-      var moisRec = extraireMoisAnnee(dataRec[i][10]);
-      var jourRec = extraireJour(dataRec[i][10]);
+      var semRec = nettoyerSemaine(dataRec[i][1]);
+      var moisRec = extraireMoisAnnee(dataRec[i][2]);
+      var jourRec = extraireJour(dataRec[i][2]);
       if (!semRec && !moisRec) continue;
 
       setEntrepots.add(entrepotRec);
       if (semRec) setSemaines.add(semRec);
       if (moisRec) setMois.add(moisRec);
 
-      var kRec = entrepotRec + "|" + semRec + "|" + moisRec + "|" + jourRec;
-      if (!recepSets[kRec]) recepSets[kRec] = new Set();
-      recepSets[kRec].add(parcel);
-      getBucket(entrepotRec, semRec, moisRec, jourRec);
-    }
-    for (var k in recepSets) {
-      if (buckets[k]) buckets[k].recep = recepSets[k].size;
+      var bRec = getBucket(entrepotRec, semRec, moisRec, jourRec);
+      bRec.recep += nbColis;
     }
   }
 
@@ -195,18 +189,21 @@ function getDashboardData(forceRefresh) {
     }
   }
 
-  // 3. REJET : Semaine Col A (0), Date Col B (1), Cause Col H (7), Provenance Col L (11)
+  // 3. REJET (via Synthèse_Rejet) : Col A (0)=Semaine, Col B (1)=Date, Col C (2)=Cause, Col D (3)=Entrepôt, Col E (4)=Nb_Rejets
   if (sheetRej && sheetRej.getLastRow() > 1) {
     var lastRej = sheetRej.getLastRow();
-    var dataRej = sheetRej.getRange(2, 1, lastRej - 1, 12).getValues();
+    var dataRej = sheetRej.getRange(2, 1, lastRej - 1, 5).getValues();
     for (var r = 0; r < dataRej.length; r++) {
-      var causeBrute = String(dataRej[r][7] || "").trim();
+      var nbRej = Number(dataRej[r][4]) || 0;
+      if (nbRej <= 0) continue;
+
       var semRej = nettoyerSemaine(dataRej[r][0]);
       var moisRej = extraireMoisAnnee(dataRej[r][1]);
       var jourRej = extraireJour(dataRej[r][1]);
+      var causeBrute = String(dataRej[r][2] || "").trim();
       if (!causeBrute && !semRej && !moisRej) continue;
 
-      var entrepotRej = normaliserNomEntrepot(dataRej[r][11]);
+      var entrepotRej = normaliserNomEntrepot(dataRej[r][3]);
       var entrepotKey = entrepotRej !== "" ? entrepotRej : "NON_IDENTIFIE";
 
       if (entrepotRej !== "") setEntrepots.add(entrepotRej);
@@ -217,13 +214,13 @@ function getDashboardData(forceRefresh) {
       var causeUpper = causeBrute.toUpperCase();
 
       if (causeUpper === "WMS BARCODE MISSING") {
-        bRej.rej_wms += 1;
+        bRej.rej_wms += nbRej;
       } else if (causeUpper === "NO STORAGE REQUEST") {
-        bRej.rej_noreq += 1;
+        bRej.rej_noreq += nbRej;
       } else if (causeUpper === "WCS BARCODE MISSING") {
-        bRej.rej_dcfault += 1;
+        bRej.rej_dcfault += nbRej;
       } else {
-        bRej.rej_autres += 1;
+        bRej.rej_autres += nbRej;
       }
     }
   }
@@ -277,4 +274,11 @@ function getDashboardData(forceRefresh) {
   } catch(e) {}
 
   return jsonString;
+}
+
+/**
+ * Recalcule le tableau de bord et remplit le cache (à lancer par un déclencheur horaire).
+ */
+function prechaufferCache() {
+  getDashboardData(true);
 }

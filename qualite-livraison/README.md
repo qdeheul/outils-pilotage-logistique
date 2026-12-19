@@ -22,13 +22,16 @@ Extract_récep_20 (1 / semaine)      ──────►    Récep Décanting 
                                                      │
                      formules : semaine, extraction du code-barres, expéditeur de chaque colis
                                                      ▼
-                                   Application web (pré-agrégation + cache)
+                     Synthèse_Recep / Synthèse_Rejet (QUERY + LET : 1 ligne par expéditeur × jour)
+                                                     ▼
+                                   Application web (agrégation + cache découpé en morceaux)
 ```
 
 ## Règles métier (formules)
 
 - **Extraction du code-barres** dans un texte libre (`REGEXEXTRACT`), puis **recherche de l'expéditeur** : d'abord dans les réceptions (`XLOOKUP`), sinon par le préfixe du code-barres.
-- **Semaine ISO** calculée à partir de dates au format AAAAMMJJ.
+- **Pré-agrégation dans le Sheets** : `QUERY(UNIQUE(HSTACK(...)))` compte les colis uniques par expéditeur, semaine et jour ; le script ne lit plus que ces synthèses (beaucoup plus rapide).
+- **Semaine** calculée à partir de dates au format AAAAMMJJ.
 - **Taux** : rejets / colis réceptionnés, colis bombés / colis réceptionnés, cumul des anomalies.
 - **Impacts estimés** : production perdue, places de stockage perdues, coût (cartons + main-d'œuvre).
 
